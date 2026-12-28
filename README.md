@@ -1,10 +1,10 @@
 # classroom
 
-[![tests](https://github.com/CloudCompile/classroom-cli/actions/workflows/tests.yml/badge.svg)](https://github.com/CloudCompile/classroom-cli/actions/workflows/tests.yml)
+[![CI](https://github.com/CloudCompile/classroom-cli/actions/workflows/tests.yml/badge.svg)](https://github.com/CloudCompile/classroom-cli/actions/workflows/tests.yml)
 
 Google Classroom assignments, missing work and class materials in your
-terminal — built like `skyward` and `msl`, but through a browser, because
-this account can't create an OAuth client.
+terminal — a Rust CLI that drives a dedicated Chrome profile, because this
+account can't create an OAuth client.
 
 ```console
 $ classroom missing
@@ -17,6 +17,29 @@ Thu Nov 12 · 6d late   OPTIONAL 2.7-2.9         Geometry Honors
                        Section Check
 Fri Nov 13 · 5d late   Edpuzzle: Rock Cycle     Environmental Science - 7
 10 items
+```
+
+## Install
+
+Requires Rust (stable) and Google Chrome. Build and install with Cargo:
+
+```console
+$ cargo build --release
+$ install -m 755 target/release/classroom ~/.local/bin/classroom
+```
+
+Or use the helper, which builds, installs to `~/.local/bin`, and writes a
+config template at `~/.config/classroom/config`:
+
+```console
+$ ./install.sh
+```
+
+Pin the one Google account the classroom profile may use in
+`~/.config/classroom/config`:
+
+```console
+account=student@yourschool.org
 ```
 
 ## Commands
@@ -34,9 +57,13 @@ Fri Nov 13 · 5d late   Edpuzzle: Rock Cycle     Environmental Science - 7
 | `classroom attachments -c <course> -m <item> [--read]` | the Drive files behind a classwork item |
 | `classroom read -c <course> -m <item>` | the **text** of an attachment (docs, PDFs) |
 | `classroom parse -c <course> -n N` | a teacher's weekly schedule → structured assignments |
+| `classroom watch [--once/--loop]` | newly posted materials and assignments |
+| `classroom sync -c <course>` | weekly schedule → MyStudyLife (requires sibling `~/msl`; reports unavailable in this build) |
+| `classroom crosscheck` | missing work vs Skyward (requires sibling `~/skyward`; reports unavailable in this build) |
 | `classroom logout --reset` | delete the profile (signs out) |
 
-`courses`, `todo`, `missing`, `done`, `classwork` and `show` take `--json`.
+`courses`, `todo`, `missing`, `done`, `classwork`, `show`, `attachments`,
+`read`, `parse`, `watch`, `sync` and `crosscheck` take `--json`.
 
 `--detail` opens each assignment page for points/attachments — accurate but
 slow (one page load per item), so it's opt-in.
@@ -156,23 +183,20 @@ a wrong one, and two-digit years roll forward sensibly.
 ## Tests
 
 ```console
-$ python3 -m pytest
+$ cargo test
 ```
 
-81 tests, all offline:
+Tests are fully offline: parsers run against synthetic snapshots captured in
+the shape of the live pages (`tests/fixtures/pages.json`), weekly-schedule
+parsing runs against extracted teacher documents
+(`tests/fixtures/schedules.json`), and the CLI / identity gate use mocked
+pages and backends so no browser or credentials are needed.
 
-- parsers against **snapshots captured from the live pages**
-  (`tests/fixtures/pages.json`), including regressions that bit during
-  development — the teacher column showing the section, the detail title
-  showing nav chrome, duplicated classwork dates;
-- due-date parsing across every format above;
-- the identity gate, including that a personal account and an unpinned
-  profile are both refused, and that the probe never clicks the avatar
-  (clicking triggers a mid-evaluation navigation);
-- weekly-schedule parsing over three real teacher documents, chosen because
-  they're the messy ones (no due markers, due dates wrapping onto the next
-  day's heading, a typo in the source that is preserved rather than
-  corrected).
+The suite covers due-date parsing across every format above, the identity
+gate (wrong account and unpinned profile refused; probe never clicks the
+avatar), weekly-schedule parsing over three messy real documents, Drive link
+parsing, watch state diffing, cross-check fuzzy matching, and the CLI
+commands/exit codes.
 
 ## Notes
 
@@ -180,6 +204,9 @@ $ python3 -m pytest
 - Not implemented: turning work in, posting comments, grades. Grades only
   appear after a teacher returns work, and some districts hide them — the
   parsers look for points and letter grades but will not invent them.
+- `sync` and `crosscheck` depend on optional sibling Python checkouts
+  (`~/msl` and `~/skyward`); they are exposed in the CLI and report clearly
+  when those integrations are unavailable.
 
 ## See also
 
