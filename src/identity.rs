@@ -4,25 +4,36 @@ use std::collections::BTreeSet;
 
 pub const PROBE_JS: &str = r#"
 (() => {
-  const out = new Set();
-  const add = s => {
-    if (!s) return;
+  const extract = s => {
+    const out = [];
+    if (!s) return out;
     for (const m of String(s).matchAll(/[^@\s()<>]+@[^@\s()<>]+\.[a-z]{2,}/gi)) {
-      out.add(m[0].toLowerCase());
+      out.push(m[0].toLowerCase());
     }
+    return out;
   };
-  // Read-only: the avatar's aria-label is
-  //   "Google Account: Name  \n(email@example.com)"
-  // Clicking it would trigger a client-side navigation mid-evaluation.
-  for (const el of document.querySelectorAll('[aria-label], [data-email], [title]')) {
-    add(el.getAttribute('aria-label'));
-    add(el.getAttribute('data-email'));
-    add(el.getAttribute('title'));
+  const active = new Set();
+  const all = new Set();
+  const add = (set, s) => {
+    for (const e of extract(s)) set.add(e);
+  };
+  // The signed-in account is exposed on the avatar / account chooser button.
+  // Read-only: clicking it would trigger a client-side navigation
+  // mid-evaluation.
+  for (const el of document.querySelectorAll('[aria-label*="Google Account"], [aria-label*="Google account"], [data-email]')) {
+    add(active, el.getAttribute('aria-label'));
+    add(active, el.getAttribute('data-email'));
+    add(all, el.getAttribute('aria-label'));
+    add(all, el.getAttribute('data-email'));
+  }
+  for (const el of document.querySelectorAll('[aria-label], [title]')) {
+    add(all, el.getAttribute('aria-label'));
+    add(all, el.getAttribute('title'));
   }
   for (const el of document.querySelectorAll('span, div, a')) {
-    if (el.children.length === 0) add(el.textContent);
+    if (el.children.length === 0) add(all, el.textContent);
   }
-  return [...out];
+  return { active: [...active], all: [...all] };
 })()
 "#;
 
@@ -55,15 +66,14 @@ pub fn detect(page: &mut dyn Page, settle: f64) -> Result<Identity, ClassroomErr
     }
 
     let candidates = page.js(PROBE_JS)?;
-    let mut emails: BTreeSet<String> = BTreeSet::new();
-    if let Some(arr) = candidates.as_array() {
-        for item in arr {
-            if let Some(s) = item.as_str() {
-                if s.contains('@') {
-                    emails.insert(s.to_lowercase());
-                }
-            }
-        }
+    let (active, all) = parse_probe(&candidates);
+    let emails = if active.is_empty() { all } else { active };
+    if emails.len() > 1 {
+        let list = emails.iter().cloned().collect::<Vec<_>>().join(", ");
+        return Err(ClassroomError::other(format!(
+            "signed in with multiple Google accounts ({}); use a classroom profile that holds only the school account",
+            list
+        )));
     }
     let Some(email) = emails.into_iter().next() else {
         return Err(ClassroomError::other(
@@ -74,6 +84,35 @@ pub fn detect(page: &mut dyn Page, settle: f64) -> Result<Identity, ClassroomErr
         email,
         signed_in: true,
     })
+}
+
+fn parse_probe(value: &serde_json::Value) -> (BTreeSet<String>, BTreeSet<String>) {
+    fn add_set(set: &mut BTreeSet<String>, value: Option<&serde_json::Value>) {
+        if let Some(arr) = value.and_then(serde_json::Value::as_array) {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    if s.contains('@') {
+                        set.insert(s.to_lowercase());
+                    }
+                }
+            }
+        }
+    }
+    let mut active = BTreeSet::new();
+    let mut all = BTreeSet::new();
+    if let Some(obj) = value.as_object() {
+        add_set(&mut active, obj.get("active"));
+        add_set(&mut all, obj.get("all"));
+    } else if let Some(arr) = value.as_array() {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                if s.contains('@') {
+                    all.insert(s.to_lowercase());
+                }
+            }
+        }
+    }
+    (active, all)
 }
 
 pub fn verify(page: &mut dyn Page, allowed: Option<&str>) -> Result<Identity, ClassroomError> {

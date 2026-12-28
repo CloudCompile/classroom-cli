@@ -758,6 +758,11 @@ fn cmd_watch(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
+    let interval = if interval.is_finite() {
+        interval.max(1.0)
+    } else {
+        300.0
+    };
     if let Err(code) = open_or_exit(backend, err) {
         return code;
     }
@@ -820,7 +825,13 @@ fn cmd_watch(
 
     if baseline {
         let posts = backend.scan_posts(&courses);
-        let res = watch::process_posts(posts, courses.len(), true, true);
+        let res = match watch::process_posts(posts, courses.len(), true, true) {
+            Ok(res) => res,
+            Err(e) => {
+                let _ = writeln!(err, "classroom error: {}", e);
+                return 3;
+            }
+        };
         let _ = writeln!(
             out,
             "baseline recorded: {} posts across {} courses",
@@ -831,7 +842,13 @@ fn cmd_watch(
     }
     if once {
         let posts = backend.scan_posts(&courses);
-        let res = watch::process_posts(posts, courses.len(), false, true);
+        let res = match watch::process_posts(posts, courses.len(), false, true) {
+            Ok(res) => res,
+            Err(e) => {
+                let _ = writeln!(err, "classroom error: {}", e);
+                return 3;
+            }
+        };
         if json_out {
             print_json(out, &serde_json::to_value(&res).unwrap_or(Value::Null));
             return 0;
@@ -860,12 +877,18 @@ fn cmd_watch(
     let mut first = true;
     loop {
         let posts = backend.scan_posts(&courses);
-        let res = watch::process_posts(posts, courses.len(), first, true);
+        let res = match watch::process_posts(posts, courses.len(), first, true) {
+            Ok(res) => res,
+            Err(e) => {
+                let _ = writeln!(err, "classroom error: {}", e);
+                return 3;
+            }
+        };
         first = false;
         if !res.baseline && !res.new.is_empty() {
             handle(&res.new, out, err);
         }
-        std::thread::sleep(std::time::Duration::from_secs_f64(interval.max(0.0)));
+        std::thread::sleep(std::time::Duration::from_secs_f64(interval));
     }
 }
 

@@ -13,15 +13,21 @@ const SCHOOL: &str = "student@school.example";
 
 struct FakeTab {
     urls: VecDeque<String>,
-    emails: Vec<String>,
+    active: Vec<String>,
+    all: Vec<String>,
     navigated: Vec<String>,
 }
 
 impl FakeTab {
     fn new(urls: &[&str], emails: &[&str]) -> Self {
+        Self::with_accounts(urls, emails, emails)
+    }
+
+    fn with_accounts(urls: &[&str], active: &[&str], all: &[&str]) -> Self {
         Self {
             urls: urls.iter().map(|s| s.to_string()).collect(),
-            emails: emails.iter().map(|s| s.to_string()).collect(),
+            active: active.iter().map(|s| s.to_string()).collect(),
+            all: all.iter().map(|s| s.to_string()).collect(),
             navigated: Vec::new(),
         }
     }
@@ -42,13 +48,19 @@ impl Page for FakeTab {
 
     fn js(&mut self, _expression: &str) -> Result<Value, ClassroomError> {
         let re = Regex::new(r"(?i)[^@\s()<>]+@[^@\s()<>]+\.[a-z]{2,}").unwrap();
-        let mut out = Vec::new();
-        for item in &self.emails {
-            for m in re.find_iter(item) {
-                out.push(m.as_str().to_lowercase());
+        let extract = |items: &[String]| -> Vec<Value> {
+            let mut out = Vec::new();
+            for item in items {
+                for m in re.find_iter(item) {
+                    out.push(Value::String(m.as_str().to_lowercase()));
+                }
             }
-        }
-        Ok(Value::Array(out.into_iter().map(Value::String).collect()))
+            out
+        };
+        Ok(serde_json::json!({
+            "active": extract(&self.active),
+            "all": extract(&self.all),
+        }))
     }
 
     fn wait_for(&mut self, _predicate_js: &str, _timeout: f64) -> bool {
@@ -166,6 +178,44 @@ fn verify_rejects_other_school_account() {
         verify(&mut tab, None),
         Err(ClassroomError::WrongAccount(_))
     ));
+}
+
+#[test]
+fn verify_rejects_when_school_address_is_present_but_not_active() {
+    let _guard = ENV_LOCK.lock().unwrap();
+    let (_dir, _) = with_config(&format!("account={}\n", SCHOOL));
+    let mut tab = FakeTab::with_accounts(
+        &[
+            "https://classroom.google.com/h",
+            "https://myaccount.google.com/",
+        ],
+        &["someone@gmail.com"],
+        &["someone@gmail.com", SCHOOL],
+    );
+    match verify(&mut tab, None) {
+        Err(ClassroomError::WrongAccount(msg)) => {
+            assert!(msg.contains("someone@gmail.com") && msg.contains(SCHOOL));
+        }
+        other => panic!("expected WrongAccount, got {:?}", other),
+    }
+}
+
+#[test]
+fn verify_refuses_when_active_account_is_ambiguous() {
+    let _guard = ENV_LOCK.lock().unwrap();
+    let (_dir, _) = with_config(&format!("account={}\n", SCHOOL));
+    let mut tab = FakeTab::with_accounts(
+        &[
+            "https://classroom.google.com/h",
+            "https://myaccount.google.com/",
+        ],
+        &[SCHOOL, "someone@gmail.com"],
+        &[SCHOOL, "someone@gmail.com"],
+    );
+    match verify(&mut tab, None) {
+        Err(ClassroomError::Other(msg)) => assert!(msg.contains("multiple Google accounts")),
+        other => panic!("expected Other error, got {:?}", other),
+    }
 }
 
 #[test]

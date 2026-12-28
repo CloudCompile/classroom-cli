@@ -143,19 +143,19 @@ pub fn load_state() -> Map<String, Value> {
     }
 }
 
-pub fn save_state(state: &Map<String, Value>) {
+pub fn save_state(state: &Map<String, Value>) -> Result<(), String> {
     let path = state_path();
     if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("could not create {}: {}", parent.display(), e))?;
     }
     let mut tmp = path.clone().into_os_string();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
-    if let Ok(data) = serde_json::to_string_pretty(state) {
-        if fs::write(&tmp, data).is_ok() {
-            let _ = fs::rename(&tmp, &path);
-        }
-    }
+    let data = serde_json::to_string_pretty(state)
+        .map_err(|e| format!("could not serialise watch state: {}", e))?;
+    fs::write(&tmp, data).map_err(|e| format!("could not write {}: {}", tmp.display(), e))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("could not replace {}: {}", path.display(), e))
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -269,14 +269,14 @@ pub fn process_posts(
     course_count: usize,
     baseline: bool,
     save: bool,
-) -> WatchResult {
+) -> Result<WatchResult, String> {
     let state = load_state();
     let mut result = diff(&posts, &state, baseline);
     result.courses = course_count;
     if save {
-        save_state(&commit(&posts, &state));
+        save_state(&commit(&posts, &state))?;
     }
-    result
+    Ok(result)
 }
 
 pub fn watch_once(
@@ -284,7 +284,7 @@ pub fn watch_once(
     courses: &[Course],
     baseline: bool,
     save: bool,
-) -> WatchResult {
+) -> Result<WatchResult, String> {
     let posts = scan(page, courses);
     process_posts(posts, courses.len(), baseline, save)
 }
@@ -313,7 +313,13 @@ pub fn watch_loop<F, G, S>(
     let mut first = true;
     loop {
         let courses = courses_fn();
-        let result = watch_once(page, &courses, first, true);
+        let result = match watch_once(page, &courses, first, true) {
+            Ok(result) => result,
+            Err(e) => {
+                eprintln!("watch: {}", e);
+                return;
+            }
+        };
         first = false;
         if !result.baseline && !result.new.is_empty() {
             on_new(&result.new);
@@ -327,6 +333,11 @@ pub fn watch_loop<F, G, S>(
         if stop_when() {
             return;
         }
-        std::thread::sleep(Duration::from_secs_f64(interval.max(0.0)));
+        let interval = if interval.is_finite() {
+            interval.max(1.0)
+        } else {
+            300.0
+        };
+        std::thread::sleep(Duration::from_secs_f64(interval));
     }
 }

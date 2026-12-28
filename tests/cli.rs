@@ -316,7 +316,7 @@ impl Page for GatePage {
                 out.push(Value::String(m.as_str().to_lowercase()));
             }
         }
-        Ok(Value::Array(out))
+        Ok(serde_json::json!({"active": out.clone(), "all": out}))
     }
     fn wait_for(&mut self, _predicate_js: &str, _timeout: f64) -> bool {
         true

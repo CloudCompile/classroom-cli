@@ -25,6 +25,7 @@ Requires Rust (stable) and Google Chrome. Build and install with Cargo:
 
 ```console
 $ cargo build --release
+$ mkdir -p ~/.local/bin
 $ install -m 755 target/release/classroom ~/.local/bin/classroom
 ```
 

@@ -73,7 +73,6 @@ pub fn js_assignments() -> String {
       href, icon, title, course, due_text: dueText,
       points: pts ? pts[1] + '/' + pts[2] : '',
       grade: grade ? grade[1] : '',
-      turned_in: /Turn in|Assigned|Missing|Done/i.test(scopeText) ? '' : '',
     }});
   }}
   return out;

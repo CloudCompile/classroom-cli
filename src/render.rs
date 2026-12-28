@@ -5,6 +5,7 @@ use crate::scrape::{Assignment, ClassworkItem, Course};
 use chrono::{Datelike, NaiveDate};
 use serde_json::Value;
 use std::io::Write;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 fn truncate_chars(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
@@ -47,45 +48,96 @@ pub fn due_text(day: Option<NaiveDate>, raw: &str) -> String {
     due_text_on(day, raw, chrono::Local::now().date_naive())
 }
 
+const MAX_CELL_WIDTH: usize = 40;
+
+fn wrap_cell(text: &str, max_width: usize) -> Vec<String> {
+    if text.is_empty() {
+        return vec![String::new()];
+    }
+    let mut out = Vec::new();
+    let mut line = String::new();
+    let mut width = 0usize;
+    for ch in text.chars() {
+        let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+        if width + cw > max_width && width > 0 {
+            out.push(std::mem::take(&mut line));
+            width = 0;
+        }
+        line.push(ch);
+        width += cw;
+    }
+    if !line.is_empty() || out.is_empty() {
+        out.push(line);
+    }
+    out
+}
+
 fn format_table(headers: &[&str], rows: &[Vec<String>], right_align: Option<usize>) -> String {
     let cols = headers.len();
-    let mut widths: Vec<usize> = headers.iter().map(|h| h.chars().count()).collect();
-    for row in rows {
-        for (i, cell) in row.iter().enumerate().take(cols) {
-            widths[i] = widths[i].max(cell.chars().count());
+    if cols == 0 {
+        return String::new();
+    }
+    let wrapped_headers: Vec<Vec<String>> = headers
+        .iter()
+        .map(|h| wrap_cell(h, MAX_CELL_WIDTH))
+        .collect();
+    let wrapped_rows: Vec<Vec<Vec<String>>> = rows
+        .iter()
+        .map(|row| {
+            (0..cols)
+                .map(|i| wrap_cell(row.get(i).map(String::as_str).unwrap_or(""), MAX_CELL_WIDTH))
+                .collect()
+        })
+        .collect();
+    let mut widths: Vec<usize> = vec![0; cols];
+    for (i, cell_lines) in wrapped_headers.iter().enumerate() {
+        for line in cell_lines {
+            widths[i] = widths[i].max(UnicodeWidthStr::width(line.as_str()));
+        }
+    }
+    for row in &wrapped_rows {
+        for (i, cell_lines) in row.iter().enumerate() {
+            for line in cell_lines {
+                widths[i] = widths[i].max(UnicodeWidthStr::width(line.as_str()));
+            }
         }
     }
     let mut out = String::new();
-    let mut push_row = |cells: &[String]| {
-        let mut line = String::new();
-        for (i, width) in widths.iter().enumerate().take(cols) {
-            if i > 0 {
-                line.push_str("  ");
-            }
-            let cell = cells.get(i).map(String::as_str).unwrap_or("");
-            let w = *width;
-            let len = cell.chars().count();
-            if right_align == Some(i) {
-                for _ in 0..w.saturating_sub(len) {
-                    line.push(' ');
+    let render_row = |cells: &[Vec<String>], out: &mut String| {
+        let height = cells.iter().map(Vec::len).max().unwrap_or(1);
+        for line_idx in 0..height {
+            let mut line = String::new();
+            for (i, width) in widths.iter().enumerate() {
+                if i > 0 {
+                    line.push_str("  ");
                 }
-                line.push_str(cell);
-            } else {
-                line.push_str(cell);
-                if i + 1 < cols {
-                    for _ in 0..w.saturating_sub(len) {
+                let cell = cells
+                    .get(i)
+                    .and_then(|lines| lines.get(line_idx))
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let cell_width = UnicodeWidthStr::width(cell);
+                if right_align == Some(i) {
+                    for _ in 0..width.saturating_sub(cell_width) {
                         line.push(' ');
+                    }
+                    line.push_str(cell);
+                } else {
+                    line.push_str(cell);
+                    if i + 1 < cols {
+                        for _ in 0..width.saturating_sub(cell_width) {
+                            line.push(' ');
+                        }
                     }
                 }
             }
+            out.push_str(line.trim_end());
+            out.push('\n');
         }
-        out.push_str(line.trim_end());
-        out.push('\n');
     };
-    let header_cells: Vec<String> = headers.iter().map(|s| s.to_string()).collect();
-    push_row(&header_cells);
-    for row in rows {
-        push_row(row);
+    render_row(&wrapped_headers, &mut out);
+    for row in &wrapped_rows {
+        render_row(row, &mut out);
     }
     out
 }

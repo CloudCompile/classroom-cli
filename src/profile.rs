@@ -307,10 +307,11 @@ pub fn launch(
     }
     args.push(url.to_string());
     cmd.args(&args);
+    let log_path = profile.join("chrome.log");
     let log = fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open("/tmp/opencode-classroom-chrome.log")
+        .open(&log_path)
         .map_err(|e| ClassroomError::other(format!("could not open chrome log: {}", e)))?;
     let log_err = log
         .try_clone()
