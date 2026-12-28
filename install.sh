@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# Install classroom: dedicated venv + ~/.local/bin symlink.
+# Build and install the Rust classroom CLI.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VENV="${CLASSROOM_VENV:-$HOME/.venv-classroom}"
 BIN="${CLASSROOM_BIN:-$HOME/.local/bin}"
+CARGO="${CARGO:-$HOME/.cargo/bin/cargo}"
+if [ ! -x "$CARGO" ]; then
+    CARGO="cargo"
+fi
 
-python3 -m venv "$VENV"
-"$VENV/bin/pip" -q install --upgrade pip
-"$VENV/bin/pip" -q install -e "$HERE"
+cd "$HERE"
+CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" "$CARGO" build --release
 
 mkdir -p "$BIN"
-ln -sf "$VENV/bin/classroom" "$BIN/classroom"
+install -m 755 "$HERE/target/release/classroom" "$BIN/classroom"
 
 mkdir -p "$HOME/.config/classroom"
 if [ ! -e "$HOME/.config/classroom/config" ]; then
@@ -25,5 +27,5 @@ CFG
     echo "wrote template $HOME/.config/classroom/config"
 fi
 
-echo "installed: $BIN/classroom  ->  $VENV"
+echo "installed: $BIN/classroom"
 "$BIN/classroom" --help >/dev/null && echo "ok"
